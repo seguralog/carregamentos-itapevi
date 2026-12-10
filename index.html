@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard Operacional - Recebimento e Carregamento</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-thumb { background: #94a3b8; border-radius: 4px; }
+        ::-webkit-scrollbar-track { background: #f1f5f9; }
+    </style>
+</head>
+<body class="bg-slate-100 text-slate-800 font-sans min-h-screen flex flex-col">
+
+    <!-- Cabeçalho -->
+    <header class="bg-slate-900 text-white px-6 py-4 shadow-md flex flex-wrap justify-between items-center gap-4 sticky top-0 z-30">
+        <div>
+            <h1 class="text-lg md:text-xl font-bold tracking-tight">Torre Operacional — Recebimento & Carregamento</h1>
+            <p id="subtituloFonte" class="text-xs text-slate-400">Sincronizado via Apps Script (com fallback local)</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2.5 text-xs">
+            <span id="badgePeriodoAtivo" class="bg-emerald-600/20 border border-emerald-400/40 text-emerald-200 px-3 py-1.5 rounded-full font-semibold">
+                Hoje
+            </span>
+            <span id="badgeTotalRegistros" class="bg-blue-600/20 border border-blue-400/40 text-blue-200 px-3 py-1.5 rounded-full font-semibold">
+                Carregando...
+            </span>
+            <button id="btnSincronizar" onclick="sincronizarPlanilha(true)" class="bg-blue-600 hover:bg-blue-500 text-white px-3.5 py-1.5 rounded-lg font-semibold transition cursor-pointer">
+                Atualizar Planilha
+            </button>
+            <button onclick="abrirModalJson()" class="bg-slate-700 hover:bg-slate-600 text-white px-3 py-1.5 rounded-lg font-semibold transition cursor-pointer">
+                Colar JSON
+            </button>
+        </div>
+    </header>
+
+    <!-- Barra de Filtros -->
+    <section class="bg-white border-b border-slate-200 px-6 py-3.5 shadow-sm">
+        <div class="max-w-[1600px] mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+            <div>
+                <label for="filtroPeriodo" class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Período</label>
+                <select id="filtroPeriodo" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-slate-50 font-medium focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    <option value="hoje" selected id="optHoje">Hoje</option>
+                    <option value="mes_atual" id="optMesAtual">Mês Atual</option>
+                    <option value="mes_anterior" id="optMesAnterior">Mês Anterior</option>
+                    <option value="ano" id="optAno">Ano</option>
+                    <option value="sem_data">Sem Data na Planilha</option>
+                    <option value="todas">Todas as Datas Disponíveis</option>
+                </select>
+            </div>
+
+            <div>
+                <label for="filtroCliente" class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Cliente</label>
+                <select id="filtroCliente" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-slate-50 font-medium focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    <option value="TODOS">Todos os clientes</option>
+                </select>
+            </div>
+
+            <div>
+                <label for="filtroStatus" class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Status de Fluxo</label>
+                <select id="filtroStatus" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-slate-50 font-medium focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    <option value="TODOS">Todos os status</option>
+                    <option value="CONCLUIDO">Finalizado (Horários completos)</option>
+                    <option value="EM_ANDAMENTO">Em andamento / Horários incompletos</option>
+                    <option value="ATRASADO_CHEGADA">Chegada após agendamento</option>
+                </select>
+            </div>
+
+            <div>
+                <label for="filtroBusca" class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Buscar APP, Placa ou Motorista</label>
+                <input id="filtroBusca" type="text" placeholder="Ex: 2412, ADI8F85, LUCIANO..." class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+            </div>
+        </div>
+    </section>
+
+    <!-- Conteúdo Principal -->
+    <main class="p-6 max-w-[1600px] w-full mx-auto space-y-5 flex-1">
+
+        <!-- Aviso de conexão / fallback -->
+        <div id="avisoConexao" class="hidden bg-slate-800 text-slate-100 border border-slate-700 px-4 py-2.5 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span id="textoAvisoConexao"></span>
+            <span id="ultimaAtualizacao" class="text-[11px] text-slate-300"></span>
+        </div>
+
+        <!-- Alerta Compacto de Pendências / Informações Faltantes no Filtro -->
+        <div id="alertaPendencias" class="hidden bg-amber-50 border border-amber-300 text-amber-900 px-4 py-2.5 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="flex items-center gap-2">
+                <span class="inline-block w-2 h-2 rounded-full bg-amber-500"></span>
+                <span id="textoAlertaPendencias" class="font-medium"></span>
+            </div>
+            <span class="text-[11px] font-semibold text-amber-800 bg-amber-100 px-2.5 py-0.5 rounded-full">
+                Atenção: completar na planilha
+            </span>
+        </div>
+
+        <!-- KPIs (6 indicadores operacionais) -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
+            <div class="bg-white rounded-xl p-4 shadow-sm border border-slate-200 border-b-4 border-b-slate-800">
+                <p class="text-[11px] font-bold uppercase text-slate-500">Carregamentos Totais</p>
+                <h2 id="kpiTotal" class="text-2xl font-black text-slate-900 mt-1">0</h2>
+                <p id="kpiTotalSub" class="text-xs text-slate-500 mt-1">No período filtrado</p>
+            </div>
+
+            <div class="bg-white rounded-xl p-4 shadow-sm border border-slate-200 border-b-4 border-b-indigo-600">
+                <p class="text-[11px] font-bold uppercase text-slate-500">Carregamentos Finalizados</p>
+                <h2 id="kpiFinalizados" class="text-2xl font-black text-indigo-700 mt-1">0</h2>
+                <p id="kpiFinalizadosPct" class="text-xs text-slate-500 mt-1">0% do total</p>
+            </div>
+
+            <div class="bg-white rounded-xl p-4 shadow-sm border border-slate-200 border-b-4 border-b-emerald-500">
+                <p class="text-[11px] font-bold uppercase text-slate-500">Chegada no Prazo / Antes</p>
+                <h2 id="kpiNoPrazo" class="text-2xl font-black text-emerald-700 mt-1">0</h2>
+                <p id="kpiNoPrazoPct" class="text-xs text-slate-500 mt-1">0% das chegadas</p>
+            </div>
+
+            <div class="bg-white rounded-xl p-4 shadow-sm border border-slate-200 border-b-4 border-b-red-500">
+                <p class="text-[11px] font-bold uppercase text
