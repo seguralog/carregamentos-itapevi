@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Dashboard Operacional - Recebimento e Carregamento</title>
+    <title>Dashboard Operacional - Recebimento e Carregamento (Ao Vivo na Planilha)</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <style>
@@ -18,20 +18,17 @@
     <header class="bg-slate-900 text-white px-6 py-4 shadow-md flex flex-wrap justify-between items-center gap-4 sticky top-0 z-30">
         <div>
             <h1 class="text-lg md:text-xl font-bold tracking-tight">Torre Operacional — Recebimento & Carregamento</h1>
-            <p id="subtituloFonte" class="text-xs text-slate-400">Sincronizado via Apps Script (com fallback local)</p>
+            <p id="subtituloFonte" class="text-xs text-slate-400">Lendo diretamente da planilha via Google Visualization / CSV</p>
         </div>
         <div class="flex flex-wrap items-center gap-2.5 text-xs">
             <span id="badgePeriodoAtivo" class="bg-emerald-600/20 border border-emerald-400/40 text-emerald-200 px-3 py-1.5 rounded-full font-semibold">
                 Hoje
             </span>
             <span id="badgeTotalRegistros" class="bg-blue-600/20 border border-blue-400/40 text-blue-200 px-3 py-1.5 rounded-full font-semibold">
-                Carregando...
+                Buscando planilha...
             </span>
-            <button id="btnSincronizar" onclick="sincronizarPlanilha(true)" class="bg-blue-600 hover:bg-blue-500 text-white px-3.5 py-1.5 rounded-lg font-semibold transition cursor-pointer">
+            <button id="btnSincronizar" onclick="buscarDadosPlanilha(true)" class="bg-blue-600 hover:bg-blue-500 text-white px-3.5 py-1.5 rounded-lg font-semibold transition cursor-pointer">
                 Atualizar Planilha
-            </button>
-            <button onclick="abrirModalJson()" class="bg-slate-700 hover:bg-slate-600 text-white px-3 py-1.5 rounded-lg font-semibold transition cursor-pointer">
-                Colar JSON
             </button>
         </div>
     </header>
@@ -78,10 +75,13 @@
     <!-- Conteúdo Principal -->
     <main class="p-6 max-w-[1600px] w-full mx-auto space-y-5 flex-1">
 
-        <!-- Aviso de conexão / fallback -->
-        <div id="avisoConexao" class="hidden bg-slate-800 text-slate-100 border border-slate-700 px-4 py-2.5 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span id="textoAvisoConexao"></span>
-            <span id="ultimaAtualizacao" class="text-[11px] text-slate-300"></span>
+        <!-- Aviso de status da leitura -->
+        <div id="avisoConexao" class="hidden bg-amber-50 border border-amber-300 text-amber-950 px-4 py-3 rounded-xl flex flex-col gap-1 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2 font-semibold">
+                <span id="textoAvisoConexao"></span>
+                <span id="ultimaAtualizacao" class="text-[11px] text-amber-800"></span>
+            </div>
+            <p id="detalheAvisoConexao" class="text-[11px] text-amber-900/90"></p>
         </div>
 
         <!-- Alerta Compacto de Pendências / Informações Faltantes no Filtro -->
@@ -116,4 +116,609 @@
             </div>
 
             <div class="bg-white rounded-xl p-4 shadow-sm border border-slate-200 border-b-4 border-b-red-500">
-                <p class="text-[11px] font-bold uppercase text
+                <p class="text-[11px] font-bold uppercase text-slate-500">Chegada Após Agend.</p>
+                <h2 id="kpiAtraso" class="text-2xl font-black text-red-600 mt-1">0</h2>
+                <p id="kpiAtrasoPct" class="text-xs text-slate-500 mt-1">0% das chegadas</p>
+            </div>
+
+            <div class="bg-white rounded-xl p-4 shadow-sm border border-slate-200 border-b-4 border-b-amber-500">
+                <p class="text-[11px] font-bold uppercase text-slate-500">Média Espera p/ Doca</p>
+                <h2 id="kpiMediaDoca" class="text-2xl font-black text-amber-700 mt-1">--</h2>
+                <p class="text-xs text-slate-500 mt-1">Chegada → Doca</p>
+            </div>
+
+            <div class="bg-white rounded-xl p-4 shadow-sm border border-slate-200 border-b-4 border-b-blue-600">
+                <p class="text-[11px] font-bold uppercase text-slate-500">Média Tempo Carreg.</p>
+                <h2 id="kpiMediaCarreg" class="text-2xl font-black text-blue-700 mt-1">--</h2>
+                <p class="text-xs text-slate-500 mt-1">Doca → Fim Carregamento</p>
+            </div>
+        </div>
+
+        <!-- Gráficos -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div class="lg:col-span-2 bg-white rounded-xl p-5 shadow-sm border border-slate-200">
+                <h3 class="text-sm font-bold text-slate-800 mb-3">Movimentações por Data (Ordem Cronológica)</h3>
+                <div class="h-64 relative">
+                    <canvas id="chartPorData"></canvas>
+                </div>
+            </div>
+
+            <div class="bg-white rounded-xl p-5 shadow-sm border border-slate-200">
+                <h3 class="text-sm font-bold text-slate-800 mb-3">Registros por Cliente</h3>
+                <div class="h-64 relative">
+                    <canvas id="chartPorCliente"></canvas>
+                </div>
+            </div>
+        </div>
+
+        <!-- Tabela Operacional -->
+        <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+            <div class="px-5 py-4 border-b border-slate-200 flex flex-wrap justify-between items-center gap-2 bg-slate-50">
+                <div>
+                    <h3 class="text-sm font-bold text-slate-800">Detalhamento de Entradas, Doca e Carregamento</h3>
+                    <p class="text-xs text-slate-500">Dados lidos diretamente da planilha sem array fixo embutido</p>
+                </div>
+                <span id="contadorTabela" class="text-xs font-semibold text-slate-600"></span>
+            </div>
+
+            <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse text-xs">
+                    <thead>
+                        <tr class="bg-slate-100 text-slate-600 uppercase font-bold border-b border-slate-200">
+                            <th class="py-3 px-3">Data</th>
+                            <th class="py-3 px-3">APP</th>
+                            <th class="py-3 px-3">Placa</th>
+                            <th class="py-3 px-3">Motorista / Resp.</th>
+                            <th class="py-3 px-3">Cliente</th>
+                            <th class="py-3 px-3">Agend.</th>
+                            <th class="py-3 px-3">Chegada</th>
+                            <th class="py-3 px-3">Doca</th>
+                            <th class="py-3 px-3">Fim Carreg.</th>
+                            <th class="py-3 px-3">Espera Doca</th>
+                            <th class="py-3 px-3">Dur. Carreg.</th>
+                            <th class="py-3 px-3 text-center">Status</th>
+                        </tr>
+                    </thead>
+                    <tbody id="corpoTabela" class="divide-y divide-slate-100 text-slate-700"></tbody>
+                </table>
+            </div>
+        </div>
+    </main>
+
+    <script>
+        const SPREADSHEET_ID = "1DmSTO3PEp-N0vQJ9WyH11ZTv1cvLv6TVBw8ftJKUgYs";
+        const SHEET_NAME = "CONTROLE DE CARREGAMENTOS";
+        const GID = "112034533";
+
+        let registros = [];
+        let chartDataInstance = null;
+        let chartClienteInstance = null;
+
+        function obterDatasReferencia() {
+            const agora = new Date();
+            const dia = String(agora.getDate()).padStart(2, "0");
+            const mes = String(agora.getMonth() + 1).padStart(2, "0");
+            const ano = String(agora.getFullYear());
+
+            const dataHojeSistema = `${dia}/${mes}/${ano}`;
+            const mesAtualSistema = `${mes}/${ano}`;
+
+            const dataMesAnterior = new Date(agora.getFullYear(), agora.getMonth() - 1, 1);
+            const mesAnt = String(dataMesAnterior.getMonth() + 1).padStart(2, "0");
+            const anoAnt = String(dataMesAnterior.getFullYear());
+            const mesAnteriorSistema = `${mesAnt}/${anoAnt}`;
+
+            return {
+                dataHoje: dataHojeSistema,
+                mesAtual: mesAtualSistema,
+                mesAnterior: mesAnteriorSistema,
+                anoAtual: ano
+            };
+        }
+
+        function configurarRotulosPeriodo() {
+            const ref = obterDatasReferencia();
+            document.getElementById("optHoje").textContent = `Hoje (${ref.dataHoje})`;
+            document.getElementById("optMesAtual").textContent = `Mês Atual (${ref.mesAtual})`;
+            document.getElementById("optMesAnterior").textContent = `Mês Anterior (${ref.mesAnterior})`;
+            document.getElementById("optAno").textContent = `Ano (${ref.anoAtual})`;
+        }
+
+        function formatarDataValor(val) {
+            if (val === null || val === undefined || val === "") return "";
+            if (typeof val === "string") {
+                const s = val.trim();
+                const mGvizDate = s.match(/^Date\((\d+),(\d+),(\d+)\)$/);
+                if (mGvizDate) {
+                    const ano = mGvizDate[1];
+                    const mes = String(parseInt(mGvizDate[2], 10) + 1).padStart(2, "0");
+                    const dia = String(parseInt(mGvizDate[3], 10)).padStart(2, "0");
+                    return `${dia}/${mes}/${ano}`;
+                }
+                const mBr = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+                if (mBr) {
+                    return `${mBr[1].padStart(2, "0")}/${mBr[2].padStart(2, "0")}/${mBr[3]}`;
+                }
+                return "";
+            }
+            return "";
+        }
+
+        function formatarHoraValor(val) {
+            if (val === null || val === undefined || val === "") return "";
+            if (typeof val === "string") {
+                const s = val.trim().replace(/::+/g, ":");
+                const mGvizTime = s.match(/^Date\(\d+,\d+,\d+,(\d+),(\d+),(\d+)\)$/);
+                if (mGvizTime) {
+                    const h = String(parseInt(mGvizTime[1], 10)).padStart(2, "0");
+                    const m = String(parseInt(mGvizTime[2], 10)).padStart(2, "0");
+                    const seg = String(parseInt(mGvizTime[3], 10)).padStart(2, "0");
+                    return `${h}:${m}:${seg}`;
+                }
+                const mHora = s.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+                if (mHora) {
+                    const h = mHora[1].padStart(2, "0");
+                    const m = mHora[2];
+                    const seg = mHora[3] || "00";
+                    return `${h}:${m}:${seg}`;
+                }
+            }
+            return "";
+        }
+
+        function parseHoraMin(str) {
+            if (!str || typeof str !== "string") return null;
+            const m = str.trim().match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+            if (!m) return null;
+            const h = parseInt(m[1], 10);
+            const min = parseInt(m[2], 10);
+            if (h > 23 || min > 59) return null;
+            return h * 60 + min;
+        }
+
+        function formatDuracao(mins) {
+            if (mins === null || isNaN(mins)) return "--";
+            const sinal = mins < 0 ? "-" : "";
+            const abs = Math.abs(Math.round(mins));
+            const h = Math.floor(abs / 60);
+            const m = abs % 60;
+            if (h > 0) return `${sinal}${h}h ${String(m).padStart(2, "0")}m`;
+            return `${sinal}${m}m`;
+        }
+
+        function consultarPlanilhaGviz() {
+            return new Promise((resolve, reject) => {
+                const callbackName = "__gvizCb_" + Date.now() + "_" + Math.floor(Math.random() * 10000);
+                const script = document.createElement("script");
+                const timer = setTimeout(() => {
+                    cleanup();
+                    reject(new Error("Tempo esgotado ao consultar a planilha do Google Sheets."));
+                }, 12000);
+
+                function cleanup() {
+                    clearTimeout(timer);
+                    if (script.parentNode) script.parentNode.removeChild(script);
+                    delete window[callbackName];
+                }
+
+                window[callbackName] = function(resp) {
+                    cleanup();
+                    if (!resp || resp.status === "error") {
+                        const msg = resp && resp.errors && resp.errors.length
+                            ? resp.errors.map(e => e.detailed_message || e.message).join(" | ")
+                            : "Acesso negado ou planilha não compartilhada para leitura.";
+                        reject(new Error(msg));
+                        return;
+                    }
+                    resolve(resp.table);
+                };
+
+                const query = encodeURIComponent("select *");
+                const sheetParam = encodeURIComponent(SHEET_NAME);
+                script.src = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?sheet=${sheetParam}&tq=${query}&tqx=responseHandler:${callbackName}`;
+                script.onerror = function() {
+                    cleanup();
+                    reject(new Error("Falha de rede ou permissão ao carregar os dados da planilha."));
+                };
+                document.body.appendChild(script);
+            });
+        }
+
+        function extrairLinhasDaTabelaGviz(table) {
+            if (!table || !Array.isArray(table.rows)) return [];
+            const saida = [];
+
+            for (let i = 0; i < table.rows.length; i++) {
+                const rowObj = table.rows[i];
+                const cells = Array.isArray(rowObj.c) ? rowObj.c : [];
+                const rawVals = cells.map(c => {
+                    if (!c) return "";
+                    if (c.f !== undefined && c.f !== null && String(c.f).trim() !== "") return String(c.f).trim();
+                    if (c.v !== undefined && c.v !== null) return c.v;
+                    return "";
+                });
+
+                const vazia = rawVals.every(v => v === "" || v === null || String(v).trim() === "");
+                if (vazia) continue;
+
+                const col0Str = rawVals[0] !== null && rawVals[0] !== undefined ? String(rawVals[0]).trim() : "";
+                const col0Upper = col0Str.toUpperCase();
+
+                if (
+                    col0Upper === "DATA" ||
+                    col0Upper.includes("CONTROLE DE CARREGAMENTOS") ||
+                    col0Upper.includes("HORARIO DE ENTRADA")
+                ) {
+                    continue;
+                }
+
+                const dataFormatada = formatarDataValor(rawVals[0]);
+                const dataFinal = dataFormatada || "Sem Data";
+
+                const app = rawVals[1] !== undefined && rawVals[1] !== null ? String(rawVals[1]).trim() : "";
+                const motorista = rawVals[2] !== undefined && rawVals[2] !== null ? String(rawVals[2]).trim() : "";
+                const placa = rawVals[3] !== undefined && rawVals[3] !== null ? String(rawVals[3]).trim() : "";
+                const agendStr = formatarHoraValor(rawVals[4]);
+                const chegadaStr = formatarHoraValor(rawVals[5]);
+                const docaStr = formatarHoraValor(rawVals[6]);
+                const fimStr = formatarHoraValor(rawVals[7]);
+                const cliente = rawVals[8] !== undefined && rawVals[8] !== null && String(rawVals[8]).trim() !== ""
+                    ? String(rawVals[8]).trim()
+                    : "IFF Danisco";
+
+                if (!app && !motorista && !placa && !chegadaStr && !docaStr && !fimStr) {
+                    continue;
+                }
+
+                const agendMin = parseHoraMin(agendStr);
+                const chegadaMin = parseHoraMin(chegadaStr);
+                const docaMin = parseHoraMin(docaStr);
+                const fimMin = parseHoraMin(fimStr);
+
+                let diffChegadaMin = null;
+                if (agendMin !== null && chegadaMin !== null) {
+                    diffChegadaMin = chegadaMin - agendMin;
+                }
+
+                let esperaDocaMin = null;
+                if (chegadaMin !== null && docaMin !== null && docaMin >= chegadaMin) {
+                    esperaDocaMin = docaMin - chegadaMin;
+                }
+
+                let durCarregMin = null;
+                if (docaMin !== null && fimMin !== null && fimMin >= docaMin) {
+                    durCarregMin = fimMin - docaMin;
+                }
+
+                const horariosCompletos = Boolean(chegadaStr && docaStr && fimStr);
+
+                const camposFaltantes = [];
+                if (!dataFormatada) camposFaltantes.push("Data");
+                if (!app) camposFaltantes.push("APP");
+                if (!placa) camposFaltantes.push("Placa");
+                if (!motorista) camposFaltantes.push("Motorista");
+                if (!rawVals[8] || !String(rawVals[8]).trim()) camposFaltantes.push("Cliente");
+                if (!agendStr) camposFaltantes.push("Agendamento");
+                if (!chegadaStr) camposFaltantes.push("Chegada");
+                if (!docaStr) camposFaltantes.push("Doca");
+                if (!fimStr) camposFaltantes.push("Fim Carreg.");
+
+                let statusLabel = "Incompleto";
+                let statusClass = "bg-amber-100 text-amber-800";
+
+                if (horariosCompletos) {
+                    statusLabel = "Finalizado";
+                    statusClass = "bg-emerald-100 text-emerald-800";
+                } else if (!chegadaStr) {
+                    statusLabel = "Sem Chegada";
+                    statusClass = "bg-slate-200 text-slate-700";
+                } else if (!docaStr) {
+                    statusLabel = "Sem Doca";
+                    statusClass = "bg-blue-100 text-blue-800";
+                } else {
+                    statusLabel = "Sem Fim Carreg.";
+                    statusClass = "bg-amber-100 text-amber-800";
+                }
+
+                const partesData = dataFormatada ? dataFormatada.split("/") : null;
+                const mesAno = partesData && partesData.length === 3 ? `${partesData[1]}/${partesData[2]}` : null;
+                const ano = partesData && partesData.length === 3 ? partesData[2] : null;
+
+                saida.push({
+                    id: saida.length + 1,
+                    data: dataFinal,
+                    mesAno,
+                    ano,
+                    app,
+                    placa,
+                    motorista,
+                    cliente,
+                    agendStr: agendStr || "--",
+                    chegadaStr: chegadaStr || "--",
+                    docaStr: docaStr || "--",
+                    fimStr: fimStr || "--",
+                    diffChegadaMin,
+                    esperaDocaMin,
+                    durCarregMin,
+                    finalizado: horariosCompletos,
+                    camposFaltantes,
+                    statusLabel,
+                    statusClass
+                });
+            }
+
+            return saida;
+        }
+
+        function atualizarFiltroClientes() {
+            const selCliente = document.getElementById("filtroCliente");
+            const atual = selCliente.value;
+            const clientes = [...new Set(registros.map(r => r.cliente))].sort((a, b) => a.localeCompare(b, "pt-BR"));
+            selCliente.innerHTML = '<option value="TODOS">Todos os clientes</option>';
+            clientes.forEach(c => {
+                const opt = document.createElement("option");
+                opt.value = c;
+                opt.textContent = c;
+                selCliente.appendChild(opt);
+            });
+            if ([...selCliente.options].some(o => o.value === atual)) {
+                selCliente.value = atual;
+            }
+        }
+
+        function correspondePeriodo(r, periodoVal) {
+            const ref = obterDatasReferencia();
+            if (periodoVal === "todas") return true;
+            if (periodoVal === "sem_data") return r.data === "Sem Data";
+            if (r.data === "Sem Data") return false;
+            if (periodoVal === "hoje") return r.data === ref.dataHoje;
+            if (periodoVal === "mes_atual") return r.mesAno === ref.mesAtual;
+            if (periodoVal === "mes_anterior") return r.mesAno === ref.mesAnterior;
+            if (periodoVal === "ano") return r.ano === ref.anoAtual;
+            return true;
+        }
+
+        function obterFiltrados() {
+            const periodoVal = document.getElementById("filtroPeriodo").value;
+            const clienteVal = document.getElementById("filtroCliente").value;
+            const statusVal = document.getElementById("filtroStatus").value;
+            const buscaVal = document.getElementById("filtroBusca").value.trim().toLowerCase();
+
+            return registros.filter(r => {
+                if (!correspondePeriodo(r, periodoVal)) return false;
+                if (clienteVal !== "TODOS" && r.cliente !== clienteVal) return false;
+                if (statusVal === "CONCLUIDO" && !r.finalizado) return false;
+                if (statusVal === "EM_ANDAMENTO" && r.finalizado) return false;
+                if (statusVal === "ATRASADO_CHEGADA" && !(r.diffChegadaMin !== null && r.diffChegadaMin > 0)) return false;
+
+                if (buscaVal) {
+                    const alvo = `${r.app} ${r.placa} ${r.motorista} ${r.cliente}`.toLowerCase();
+                    if (!alvo.includes(buscaVal)) return false;
+                }
+                return true;
+            });
+        }
+
+        function media(arr) {
+            if (!arr.length) return null;
+            return arr.reduce((a, b) => a + b, 0) / arr.length;
+        }
+
+        function atualizarAlertaPendencias(lista) {
+            const box = document.getElementById("alertaPendencias");
+            const txt = document.getElementById("textoAlertaPendencias");
+
+            const linhasComPendencia = lista.filter(r => r.camposFaltantes.length > 0);
+            if (!linhasComPendencia.length) {
+                box.classList.add("hidden");
+                return;
+            }
+
+            const contagemCampos = {};
+            linhasComPendencia.forEach(r => {
+                r.camposFaltantes.forEach(c => {
+                    contagemCampos[c] = (contagemCampos[c] || 0) + 1;
+                });
+            });
+
+            const resumoCampos = Object.entries(contagemCampos)
+                .sort((a, b) => b[1] - a[1])
+                .map(([campo, qtd]) => `${campo} (${qtd})`)
+                .join(", ");
+
+            txt.textContent = `Neste filtro há ${linhasComPendencia.length} linha(s) com informação pendente: ${resumoCampos}.`;
+            box.classList.remove("hidden");
+        }
+
+        function atualizarKPIs(lista) {
+            const periodoSelect = document.getElementById("filtroPeriodo");
+            const periodoTexto = periodoSelect.options[periodoSelect.selectedIndex].text;
+            document.getElementById("badgePeriodoAtivo").textContent = periodoTexto;
+            document.getElementById("badgeTotalRegistros").textContent = `${registros.length} linhas lidas da planilha`;
+
+            const total = lista.length;
+            const finalizados = lista.filter(r => r.finalizado).length;
+            const pctFinalizados = total ? ((finalizados / total) * 100).toFixed(1) : "0.0";
+
+            const comChegadaAgend = lista.filter(r => r.diffChegadaMin !== null);
+            const atrasados = comChegadaAgend.filter(r => r.diffChegadaMin > 0).length;
+            const noPrazo = comChegadaAgend.filter(r => r.diffChegadaMin <= 0).length;
+
+            const pctNoPrazo = comChegadaAgend.length ? ((noPrazo / comChegadaAgend.length) * 100).toFixed(1) : "0.0";
+            const pctAtraso = comChegadaAgend.length ? ((atrasados / comChegadaAgend.length) * 100).toFixed(1) : "0.0";
+
+            const mDoca = media(lista.map(r => r.esperaDocaMin).filter(v => v !== null));
+            const mCarreg = media(lista.map(r => r.durCarregMin).filter(v => v !== null));
+
+            document.getElementById("kpiTotal").textContent = total;
+            document.getElementById("kpiTotalSub").textContent = `${finalizados} finalizados / ${total - finalizados} incompletos`;
+
+            document.getElementById("kpiFinalizados").textContent = finalizados;
+            document.getElementById("kpiFinalizadosPct").textContent = `${pctFinalizados}% de ${total} carregamentos`;
+
+            document.getElementById("kpiNoPrazo").textContent = noPrazo;
+            document.getElementById("kpiNoPrazoPct").textContent = `${pctNoPrazo}% de ${comChegadaAgend.length} agendamentos`;
+
+            document.getElementById("kpiAtraso").textContent = atrasados;
+            document.getElementById("kpiAtrasoPct").textContent = `${pctAtraso}% de ${comChegadaAgend.length} agendamentos`;
+
+            document.getElementById("kpiMediaDoca").textContent = formatDuracao(mDoca);
+            document.getElementById("kpiMediaCarreg").textContent = formatDuracao(mCarreg);
+        }
+
+        function atualizarGraficos(lista) {
+            const contagemData = {};
+            lista.forEach(r => {
+                contagemData[r.data] = (contagemData[r.data] || 0) + 1;
+            });
+
+            const labelsData = Object.keys(contagemData).sort((a, b) => {
+                if (a === "Sem Data") return 1;
+                if (b === "Sem Data") return -1;
+                const [da, ma, ya] = a.split("/").map(Number);
+                const [db, mb, yb] = b.split("/").map(Number);
+                return new Date(ya, ma - 1, da) - new Date(yb, mb - 1, db);
+            });
+            const valsData = labelsData.map(k => contagemData[k]);
+
+            const ctxData = document.getElementById("chartPorData").getContext("2d");
+            if (chartDataInstance) chartDataInstance.destroy();
+            chartDataInstance = new Chart(ctxData, {
+                type: "bar",
+                data: {
+                    labels: labelsData,
+                    datasets: [{
+                        label: "Carregamentos",
+                        data: valsData,
+                        backgroundColor: "#2563eb",
+                        borderRadius: 6
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { display: false } },
+                    scales: {
+                        y: { beginAtZero: true, ticks: { precision: 0 } },
+                        x: { grid: { display: false } }
+                    }
+                }
+            });
+
+            const contagemCliente = {};
+            lista.forEach(r => {
+                contagemCliente[r.cliente] = (contagemCliente[r.cliente] || 0) + 1;
+            });
+            const entradasCliente = Object.entries(contagemCliente).sort((a, b) => b[1] - a[1]);
+
+            const ctxCli = document.getElementById("chartPorCliente").getContext("2d");
+            if (chartClienteInstance) chartClienteInstance.destroy();
+            chartClienteInstance = new Chart(ctxCli, {
+                type: "doughnut",
+                data: {
+                    labels: entradasCliente.map(e => e[0]),
+                    datasets: [{
+                        data: entradasCliente.map(e => e[1]),
+                        backgroundColor: ["#0f172a", "#2563eb", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#06b6d4", "#64748b"]
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { position: "right", labels: { boxWidth: 12, font: { size: 11 } } }
+                    }
+                }
+            });
+        }
+
+        function atualizarTabela(lista) {
+            const tbody = document.getElementById("corpoTabela");
+            document.getElementById("contadorTabela").textContent = `Exibindo ${lista.length} de ${registros.length} registros`;
+
+            if (!lista.length) {
+                tbody.innerHTML = `<tr><td colspan="12" class="py-8 text-center text-slate-400">Nenhum registro encontrado para o período e filtros selecionados.</td></tr>`;
+                return;
+            }
+
+            tbody.innerHTML = lista.map(r => {
+                const atrasoBadge = r.diffChegadaMin !== null && r.diffChegadaMin > 0
+                    ? `<span class="text-[10px] font-bold text-red-600 block">+${formatDuracao(r.diffChegadaMin)}</span>`
+                    : "";
+
+                return `
+                    <tr class="hover:bg-slate-50 transition">
+                        <td class="py-2.5 px-3 font-medium whitespace-nowrap">${r.data}</td>
+                        <td class="py-2.5 px-3 font-mono font-bold text-slate-900">${r.app || "--"}</td>
+                        <td class="py-2.5 px-3 font-mono font-semibold text-blue-700">${r.placa || "--"}</td>
+                        <td class="py-2.5 px-3">${r.motorista || "--"}</td>
+                        <td class="py-2.5 px-3 whitespace-nowrap">${r.cliente}</td>
+                        <td class="py-2.5 px-3 font-mono">${r.agendStr}</td>
+                        <td class="py-2.5 px-3 font-mono">${r.chegadaStr}${atrasoBadge}</td>
+                        <td class="py-2.5 px-3 font-mono">${r.docaStr}</td>
+                        <td class="py-2.5 px-3 font-mono">${r.fimStr}</td>
+                        <td class="py-2.5 px-3 font-mono">${formatDuracao(r.esperaDocaMin)}</td>
+                        <td class="py-2.5 px-3 font-mono">${formatDuracao(r.durCarregMin)}</td>
+                        <td class="py-2.5 px-3 text-center whitespace-nowrap">
+                            <span class="${r.statusClass} px-2.5 py-1 rounded-full text-[11px] font-bold">${r.statusLabel}</span>
+                        </td>
+                    </tr>
+                `;
+            }).join("");
+        }
+
+        function renderizar() {
+            const filtrados = obterFiltrados();
+            atualizarAlertaPendencias(filtrados);
+            atualizarKPIs(filtrados);
+            atualizarGraficos(filtrados);
+            atualizarTabela(filtrados);
+        }
+
+        function exibirAvisoConexao(titulo, detalhe) {
+            const box = document.getElementById("avisoConexao");
+            document.getElementById("textoAvisoConexao").textContent = titulo;
+            document.getElementById("detalheAvisoConexao").textContent = detalhe || "";
+            document.getElementById("ultimaAtualizacao").textContent = "Verificado às " + new Date().toLocaleTimeString("pt-BR");
+            box.classList.remove("hidden");
+        }
+
+        async function buscarDadosPlanilha(manual = false) {
+            const btn = document.getElementById("btnSincronizar");
+            const textoAnterior = btn.textContent;
+            btn.textContent = "Lendo planilha...";
+            btn.disabled = true;
+
+            try {
+                const table = await consultarPlanilhaGviz();
+                registros = extrairLinhasDaTabelaGviz(table);
+                document.getElementById("subtituloFonte").textContent = `Conectado ao vivo: aba "${SHEET_NAME}" (Google Sheets)`;
+                document.getElementById("avisoConexao").classList.add("hidden");
+                atualizarFiltroClientes();
+                renderizar();
+            } catch (err) {
+                registros = [];
+                document.getElementById("subtituloFonte").textContent = "Aguardando permissão de leitura da planilha";
+                exibirAvisoConexao(
+                    "Não foi possível ler os dados da planilha diretamente no navegador.",
+                    "Para o site ler a planilha sem array fixo no código, a planilha precisa estar compartilhada com acesso para leitura por quem abre o link (ex.: 'Qualquer pessoa com o link' como leitor) ou publicada na Web. Detalhe: " + err.message
+                );
+                atualizarFiltroClientes();
+                renderizar();
+            } finally {
+                btn.textContent = textoAnterior;
+                btn.disabled = false;
+            }
+        }
+
+        document.addEventListener("DOMContentLoaded", async () => {
+            configurarRotulosPeriodo();
+            ["filtroPeriodo", "filtroCliente", "filtroStatus", "filtroBusca"].forEach(id => {
+                document.getElementById(id).addEventListener("input", renderizar);
+                document.getElementById(id).addEventListener("change", renderizar);
+            });
+            await buscarDadosPlanilha(false);
+        });
+    </script>
+</body>
+</html>
